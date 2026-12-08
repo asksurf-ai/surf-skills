@@ -67,19 +67,21 @@ surf market-price --symbol BTC -o json -f body.data
 surf wallet-detail --address 0x... -o json -f body.data
 surf project-detail --q uniswap -o json -f body.data
 
-# On-chain SQL
-echo '{"sql":"SELECT project, sum(amount_usd) FROM agent.ethereum_dex_trades WHERE block_date = today() - 1 GROUP BY project ORDER BY 2 DESC LIMIT 10"}' | surf onchain-sql
-
-# Heavy SQL: async job (sync has a 30s budget; joins/multi-table scans require this)
-echo '{"sql":"SELECT ..."}' | surf onchain-sql --prefer respond-async
-echo '{"sql":"SELECT ..."}' | surf onchain-sql-job-create   # or create explicitly
-surf onchain-sql-job-get <job_id>                           # poll until terminal
-surf onchain-sql-job-results <job_id> --format json         # fetched result
-
-# Robinhood Chain catalog and historical coverage
-surf catalog search robinhood
-echo '{"sql":"SELECT dataset, coverage_state, complete_through_block, semantic_coverage FROM agent.robinhood_dataset_coverage ORDER BY dataset"}' | surf onchain-sql
+# On-chain SQL with a Surf API key or first-party user login (jq required)
+request_key=$(uuidgen)
+job_id=$(echo '{"sql":"SELECT project, sum(amount_usd) FROM agent.ethereum_dex_trades WHERE block_date = today() - 1 GROUP BY project ORDER BY 2 DESC LIMIT 10"}' |
+  surf onchain-sql-job-create --idempotency-key "$request_key" --json |
+  jq -er '.data.job_id')
+surf onchain-sql-job-get "$job_id" --json
 ```
+
+Repeat the status command while the job is queued or running. On failure or cancellation, stop. Once `data.status` is `succeeded`, download the rows:
+
+```bash
+surf onchain-sql-job-results "$job_id" --format json --rsh-raw
+```
+
+For Robinhood Chain historical coverage, start with `surf catalog search robinhood` and use the [coverage query in the skill](skills/surf/SKILL.md#robinhood-chain).
 
 ## Documentation
 
