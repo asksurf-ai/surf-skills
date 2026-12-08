@@ -8,7 +8,7 @@ description: >-
   to investigate on-chain activity, or is building something that consumes crypto data —
   even if they don't say "surf" explicitly.
 metadata:
-  version: "0.0.11"
+  version: "0.0.12"
 tools:
   - bash
 ---
@@ -224,7 +224,7 @@ Things `--help` won't tell you:
 - **`hyperliquid-fills`: for full trade history or PnL reconstruction, use `--order asc --from <start-date>` and follow `meta.next_cursor`.** The ascending walk returns every fill in the window with no result cap — keep passing the returned `meta.next_cursor` back as `--cursor` (only `--symbol`/`--limit` may accompany it) until `next_cursor` comes back empty. With `--symbol`, a page can be short or even empty while the cursor still advances — keep walking; `meta.empty_reason` explains. The default newest-first mode reaches only a recent window (roughly the last 2000 fills): right for "latest trades" views, silently incomplete for accounting — never sum PnL from it on an active wallet.
 - **`search-fund` and `search-fundraising` answer different questions.** Use `search-fund` for VC or fund profiles and portfolios. Use `search-fundraising` for project fundraising events, investments, raises, ICOs, token sales, and chronological fundraising timelines.
 - **`news-feed --project X` is a tag filter, not a topic search.** It only returns articles that the indexer tagged against that specific `project_id`. Articles about an event often get tagged to a different project (or none) and get silently filtered out. For fundraising deals (e.g. "Bybit-led funding round"), use **`search-fundraising`** first. For other queries centered on an **event, incident, exchange action, regulator move, or person** (e.g. "CHIP listed on Coinbase", "North Korea DeFi attacks", "Matt Hougan interview"), use **`search-news --q "<keywords>"`**. Use `search-news` instead of `search-fundraising` when the user specifically wants broader article coverage rather than the normalized fundraising timeline. Reserve `news-feed --project` for queries about a **named crypto project** ("Uniswap latest news"). If `news-feed --project` returns empty, fall back to the appropriate search command before concluding no coverage exists.
-- Use the command-specific flags in `--help`. The SQL result download example uses `--rsh-raw` to preserve the original JSON.
+- **Ignore `--rsh-*` internal flags in `--help` output.** Only the command-specific flags matter. The one exception is `--rsh-raw` on SQL result downloads, which keeps the server's JSON unchanged (see below).
 
 ### On-Chain SQL
 
@@ -241,19 +241,22 @@ Essential rules (even if you skip the catalog):
 - **Always `agent.` prefix** — `agent.ethereum_dex_trades`, NOT `ethereum_dex_trades`
 - **Job limits.** Use a read-only `SELECT` or `WITH`. Jobs can execute for up to 5 minutes. Their default scan limits are 10 million rows and 1 GiB, whichever is reached first. Omit `max_rows` for 1,000 result rows or set it to 1–10,000. If a job fails with `SCAN_LIMIT_EXCEEDED`, narrow its date range or filter on the table’s ordering key, then submit the revised SQL with a fresh key. A fresh submission with the same owner, SQL and `max_rows` can receive `429 ASYNC_SQL_CIRCUIT_OPEN` during the cooldown (five minutes by default).
 - **Always filter on `block_date`** — it's the partition key. Queries on large tables (`*_transfers`, `*_dex_trades`, `*_traces`, `*_event_logs`, `*_transactions`) are rejected unless they include a `block_date` lower bound (`>=`, `>`, `=`, `BETWEEN`, or `IN`). Upper-bound-only (`<`/`<=`), `IS NOT NULL`, or a bare `block_date` mention don't count.
-- **Max 365-day window on large tables** — a `block_date` window wider than 365 days is rejected up front: `queries on large tables (…) are limited to a 365-day block_date window — narrow the range (e.g. block_date >= today() - 30)`. For longer history, run several ≤365-day queries and merge the results yourself.
+- **Max 365-day window on large tables** — a `block_date` window wider than 365 days is rejected up front: `queries on large tables (…) are limited to a 365-day block_date window — narrow the range (e.g. block_date >= today() - 30)`. This is only the hard upper bound: on these tables the job scan limit (10 million rows / 1 GiB) is usually reached long before 365 days. Start with a window of days or weeks, aggregate in SQL, and widen only after a job succeeds. For longer history, run several narrow windows and merge the results yourself.
 - **JOINs and UNIONs: every large table needs its OWN `block_date` filter** — a filter on one table never covers another. Qualify each one (`a.block_date >= today() - 30 AND b.block_date >= today() - 30`); the same applies independently to each UNION branch and each subquery. The rejection reads: `large tables (…) each require their OWN block_date lower-bound filter`.
 
 #### Estimating a query before running it
 
-Use `surf onchain-sql-preflight` to inspect the estimated scan and pruning warnings before submitting an expensive query. Preflight costs 4 credits and reports the synchronous planner's budget. Jobs enforce the limits above. Check `data.accepted` and `data.warnings` even when preflight returns HTTP 200.
+Use `surf onchain-sql-preflight` to inspect the estimated scan and pruning warnings before submitting an expensive query. Preflight costs 4 credits, so use it selectively. It returns HTTP 200 even when it rejects the plan, so always read `data.accepted` and `data.warnings`:
+
+- Apply the `recommended_action` rewrite of every warning with `severity: error` before you submit. Those rewrites keep the query's meaning and cut the scan.
+- `data.accepted` and `data.budget` describe the retired synchronous path. `accepted: false` without such warnings does not mean the job will fail, and `accepted: true` does not guarantee the job stays within the job scan limits above.
 
 #### Submitting and reading a SQL job
 
-Use a Surf API key or first-party user login for the full job lifecycle. A third-party OAuth access token can submit a billed job but currently receives HTTP 403 on polling and download. With only that token, stop before submission. The example uses `jq` to extract the job ID.
+Use a Surf API key or first-party user login for the full job lifecycle. A third-party OAuth access token can submit a billed job but currently receives HTTP 403 on polling and download. With only that token, stop before submission. The example needs bash (for `<<<`) and `jq`. The submission is captured so the job ID can be extracted, so on failure the snippet prints the CLI's error envelope to stderr instead of losing it.
 
 ```bash
-request_key=$(uuidgen)
+request_key=$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)
 job_id=$(
   submission=$(surf onchain-sql-job-create --idempotency-key "$request_key" --json <<< '{"sql":"SELECT 42 AS answer","max_rows":1}') || {
     submit_status=$?
@@ -264,7 +267,7 @@ job_id=$(
 ) && surf onchain-sql-job-get "$job_id" --json
 ```
 
-HTTP 202 confirms acceptance. Keep the job ID and repeat the status command while `data.status` is `queued` or `running`. On `failed` or `canceled`, stop and report the state and any `data.error`. On `succeeded`, download the rows:
+HTTP 202 confirms acceptance. Keep the job ID and repeat `surf onchain-sql-job-get "$job_id" --json` while `data.status` is `queued` or `running`, waiting about 5 seconds between checks. Polling is free but still counts toward the rate limit. A job runs for at most 5 minutes once it leaves the queue. For long jobs, tell the user the progress from `data.progress_percent` when present. On `failed` or `canceled`, stop and report the state and any `data.error`. On `succeeded`, download the rows:
 
 ```bash
 surf onchain-sql-job-results "$job_id" --format json --rsh-raw
@@ -335,13 +338,13 @@ Examples:
 
 ### Principle: try first, guide if needed
 
-For SQL jobs, use a configured Surf API key or first-party user login for submission, polling, results, and cancellation. If you cannot confirm either credential is configured, ask the user to configure one locally before submitting a billable job.
+NEVER ask about API keys or auth status before executing. Always attempt the user's request first.
 
-For endpoints that allow anonymous access, try the request first.
+SQL jobs have no anonymous tier. Without a credential, submission returns `UNAUTHORIZED` before anything is billed, so trying first is safe. The one exception: if the only credential available is a third-party OAuth access token, do not submit (see [the job workflow](#submitting-and-reading-a-sql-job)).
 
 ### On every request
 
-1. For SQL jobs, apply the credential rule above before invoking the CLI. For other endpoints, execute the `surf` command directly.
+1. Execute the `surf` command directly (for SQL jobs, mind the OAuth exception above).
 
 2. On success (exit code 0): return data to user. Do NOT show remaining credits on every call.
 

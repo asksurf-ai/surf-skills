@@ -67,8 +67,8 @@ surf market-price --symbol BTC -o json -f body.data
 surf wallet-detail --address 0x... -o json -f body.data
 surf project-detail --q uniswap -o json -f body.data
 
-# On-chain SQL with a Surf API key or first-party user login (jq required)
-request_key=$(uuidgen)
+# On-chain SQL with a Surf API key or first-party user login (bash and jq required)
+request_key=$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)
 job_id=$(
   submission=$(surf onchain-sql-job-create --idempotency-key "$request_key" --json <<< '{"sql":"SELECT project, sum(amount_usd) FROM agent.ethereum_dex_trades WHERE block_date = today() - 1 GROUP BY project ORDER BY 2 DESC LIMIT 10"}') || {
     submit_status=$?
@@ -79,7 +79,7 @@ job_id=$(
 ) && surf onchain-sql-job-get "$job_id" --json
 ```
 
-Repeat the status command while the job is queued or running. On failure or cancellation, stop. Once `data.status` is `succeeded`, download the rows:
+Repeat the status command about every 5 seconds while the job is queued or running. On failure or cancellation, stop. Once `data.status` is `succeeded`, download the rows:
 
 ```bash
 surf onchain-sql-job-results "$job_id" --format json --rsh-raw
