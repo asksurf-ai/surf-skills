@@ -239,17 +239,17 @@ surf catalog practices                 # ClickHouse query rules + entity linking
 Essential rules (even if you skip the catalog):
 
 - **Always `agent.` prefix** — `agent.ethereum_dex_trades`, NOT `ethereum_dex_trades`
-- **Job limits.** Use a read-only `SELECT` or `WITH`. Jobs can execute for up to 5 minutes. Their default scan limits are 10 million rows and 1 GiB, whichever is reached first. Omit `max_rows` for 1,000 result rows or set it to 1–10,000. If a job fails with `SCAN_LIMIT_EXCEEDED`, narrow its date range or filter on the table’s ordering key, then submit the revised SQL with a fresh key. A fresh submission with the same owner, SQL and `max_rows` can receive `429 ASYNC_SQL_CIRCUIT_OPEN` during the cooldown (five minutes by default).
+- **Job limits.** Use a read-only `SELECT` or `WITH`. Jobs can execute for up to 5 minutes. Their default scan limits are 10 million rows and 1 GiB, whichever is reached first. Omit `max_rows` for 1,000 result rows or set it to 1–10,000. If a job fails with `SCAN_LIMIT_EXCEEDED`, keep the requested coverage and try a more selective ordering-key predicate consistent with the question. Use a fresh key for revised SQL. A fresh submission with the same owner, SQL and `max_rows` can receive `429 ASYNC_SQL_CIRCUIT_OPEN` during the cooldown (five minutes by default).
 - **Always filter on `block_date`** — it's the partition key. Queries on large tables (`*_transfers`, `*_dex_trades`, `*_traces`, `*_event_logs`, `*_transactions`) are rejected unless they include a `block_date` lower bound (`>=`, `>`, `=`, `BETWEEN`, or `IN`). Upper-bound-only (`<`/`<=`), `IS NOT NULL`, or a bare `block_date` mention don't count.
-- **Max 365-day window on large tables** — a `block_date` window wider than 365 days is rejected up front: `queries on large tables (…) are limited to a 365-day block_date window — narrow the range (e.g. block_date >= today() - 30)`. This is only the hard upper bound: on these tables the job scan limit (10 million rows / 1 GiB) is usually reached long before 365 days. Start with a window of days or weeks, aggregate in SQL, and widen only after a job succeeds. For longer history, run several narrow windows and merge the results yourself.
+- **Max 365-day window on large tables** — a `block_date` window wider than 365 days is rejected up front: `queries on large tables (…) are limited to a 365-day block_date window — narrow the range (e.g. block_date >= today() - 30)`. This is only the hard upper bound: on these tables the job scan limit (10 million rows / 1 GiB) is usually reached long before 365 days. Start with a window of days or weeks, aggregate in SQL, and widen only after a job succeeds. For longer history, split the full range into disjoint windows only when you can combine the results correctly. Summing daily distinct-wallet counts, for example, counts returning wallets more than once.
 - **JOINs and UNIONs: every large table needs its OWN `block_date` filter** — a filter on one table never covers another. Qualify each one (`a.block_date >= today() - 30 AND b.block_date >= today() - 30`); the same applies independently to each UNION branch and each subquery. The rejection reads: `large tables (…) each require their OWN block_date lower-bound filter`.
 
 #### Estimating a query before running it
 
-Use `surf onchain-sql-preflight` to inspect the estimated scan and pruning warnings before submitting an expensive query. Preflight costs 4 credits, so use it selectively. It returns HTTP 200 even when it rejects the plan, so always read `data.accepted` and `data.warnings`:
+Use `surf onchain-sql-preflight` to inspect the estimated scan and pruning warnings before submitting an expensive query. Preflight costs 4 credits, so use it selectively. On HTTP 200, inspect `data.warnings` and `data.accepted`. The planner sets `accepted` to false whenever a warning has `severity: error`. Both `accepted` and `data.budget` describe the retired synchronous path. The async worker enforces its own limits on execution.
 
-- Apply the `recommended_action` rewrite of every warning with `severity: error` before you submit. Those rewrites keep the query's meaning and cut the scan.
-- `data.accepted` and `data.budget` describe the retired synchronous path. `accepted: false` without such warnings does not mean the job will fail, and `accepted: true` does not guarantee the job stays within the job scan limits above.
+- For `ESTIMATE_UNAVAILABLE`, retry preflight later. If the estimate remains unavailable, you can submit the original SQL as a job under the worker’s scan limits.
+- For `SCAN_BUDGET_EXCEEDED` or pruning errors, use the warning’s `recommended_action` to reduce the scan while preserving the requested dates and aggregation. If answering a shorter time range is the only practical option, ask the user before changing it.
 
 #### Submitting and reading a SQL job
 
@@ -267,7 +267,7 @@ job_id=$(
 ) && surf onchain-sql-job-get "$job_id" --json
 ```
 
-HTTP 202 confirms acceptance. Keep the job ID and repeat `surf onchain-sql-job-get "$job_id" --json` while `data.status` is `queued` or `running`, waiting about 5 seconds between checks. Polling is free but still counts toward the rate limit. A job runs for at most 5 minutes once it leaves the queue. For long jobs, tell the user the progress from `data.progress_percent` when present. On `failed` or `canceled`, stop and report the state and any `data.error`. On `succeeded`, download the rows:
+HTTP 202 confirms acceptance. Keep the job ID and repeat `surf onchain-sql-job-get "$job_id" --json` while `data.status` is `queued` or `running`, waiting about 5 seconds between checks. Polling costs no credits and uses no user or tenant RPM quota. The shared IP limit still applies. On HTTP 429, wait for the `Retry-After` interval before polling again. A job runs for at most 5 minutes once it leaves the queue. For long jobs, tell the user the progress from `data.progress_percent` when present. On `failed` or `canceled`, stop and report the state and any `data.error`. On `succeeded`, download the rows:
 
 ```bash
 surf onchain-sql-job-results "$job_id" --format json --rsh-raw
@@ -352,7 +352,8 @@ SQL jobs have no anonymous tier. Without a credential, submission returns `UNAUT
 
    | `error.code` | `error.message` contains | Scenario | Action |
    |---|---|---|---|
-   | `UNAUTHORIZED` | `invalid API key` | Bad or missing key | For SQL jobs, stop and request a supported credential. For endpoints that allow anonymous access, use the no-key guidance below. |
+   | `UNAUTHORIZED` | `this endpoint requires authentication` | SQL job submitted without credentials | Stop and guide the user to configure a Surf API key locally or sign in with a first-party account. |
+   | `UNAUTHORIZED` | `invalid API key` | Invalid key | For SQL jobs, stop and request a supported credential. For endpoints that allow anonymous access, use the no-key guidance below. |
    | `FREE_QUOTA_EXHAUSTED` | — | No API key, 30/day anonymous quota used up | Show free-quota-exhausted message (below) |
    | `PAID_BALANCE_ZERO` | — | API key is valid but account balance is 0 | Show top-up message (below) |
    | `RATE_LIMITED` | — | RPM exceeded | Briefly inform the user you're retrying, wait a few seconds, then retry once |
