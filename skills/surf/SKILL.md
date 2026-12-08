@@ -86,7 +86,6 @@ to see the actual surface and `surf <cmd> --help` for exact params.
 | Wallet balance, transfers, PnL, labels | `surf wallet-*` |
 | Token holders, raw DEX trades, unlock schedules | `surf token-*` |
 | Exact token ticker to contract address candidates | `surf search-token` |
-| DEX token OHLCV candles by contract address, DEX-native prices | `surf dex-*` |
 | DeFi TVL, protocol metrics | `surf project-*` |
 | Polymarket / Kalshi odds, markets, volume | `surf polymarket-*`, `surf kalshi-*` |
 | Hyperliquid traders, positions, account value, fills | `surf hyperliquid-*` |
@@ -172,7 +171,6 @@ A partial map of common domains — **not every command follows these prefixes, 
 | DeFi positions (Aave, Compound, etc.) | `wallet` |
 | Token holders, raw DEX trades, unlocks | `token` |
 | Exact token ticker to contract address candidates | `search-token` |
-| DEX token OHLCV candles by contract address, DEX-native token prices | `dex` |
 | Project info, DeFi TVL, protocol metrics | `project` |
 | Order books, candlesticks, funding rates | `exchange` |
 | Hyperliquid perp/spot positions, account value, trader leaderboard, fills | `hyperliquid` |
@@ -220,7 +218,7 @@ Things `--help` won't tell you:
 - **Enum values are always lowercase.** `--indicator rsi`, NOT `RSI`. Check `--help` for exact enum values — the CLI validates strictly.
 - **Never use `-q` for search.** `-q` is a global flag (not the `--q` search parameter). Always use `--q` (double dash).
 - **Chains require canonical long-form names.** `eth` → `ethereum`, `sol` → `solana`, `matic` → `polygon`, `avax` → `avalanche`, `arb` → `arbitrum`, `op` → `optimism`, `ftm` → `fantom`, `bnb` → `bsc`.
-- **DEX token price candles use `dex-token-price`.** For OHLCV bars by token contract address, use `surf dex-token-price --chain <chain> --address <contract> --interval <interval> --time-range <range>`. If the user provides only an exact ticker, resolve ranked `(chain, address)` candidates with `search-token` first; never rank those candidates by `volume_usd`, which always returns `0`. Do not use `token-dex-trades` for candles; it returns raw swaps. Do not use `market-price` when the user gives a contract address or asks for DEX-native coverage. If `dex-token-price` is not present after `surf sync`, say the current synced API spec does not expose that command instead of silently substituting a different endpoint.
+- **DEX candles by contract address are unavailable.** Tell the user when their request requires DEX-pool-weighted OHLCV. Raw swaps and listed-asset market prices measure different things.
 - **On-chain SQL jobs and structured queries take JSON on stdin.** For raw SQL, follow the [job workflow](#submitting-and-reading-a-sql-job).
 - **`market-onchain-indicator` uses `--metric`, not `--indicator`.** The flag is `--metric nupl`, not `--indicator nupl`. Also, metrics like `mvrv`, `sopr`, `nupl`, `puell-multiple` only support `--symbol BTC` — other symbols return empty data.
 - **`hyperliquid-fills`: for full trade history or PnL reconstruction, use `--order asc --from <start-date>` and follow `meta.next_cursor`.** The ascending walk returns every fill in the window with no result cap — keep passing the returned `meta.next_cursor` back as `--cursor` (only `--symbol`/`--limit` may accompany it) until `next_cursor` comes back empty. With `--symbol`, a page can be short or even empty while the cursor still advances — keep walking; `meta.empty_reason` explains. The default newest-first mode reaches only a recent window (roughly the last 2000 fills): right for "latest trades" views, silently incomplete for accounting — never sum PnL from it on an active wallet.
@@ -272,7 +270,7 @@ Use `--rsh-raw` to keep large integers exact in the JSON returned by the server.
 
 Use a new idempotency key for each fresh execution. Reuse that key and the same body if submission needs a retry. Without a key, repeating equivalent SQL with the same `max_rows` can return the earlier job for up to 24 hours, even for a query using `now()`. Submission is the billed operation. Polling and downloading the retained result are free.
 
-Existing scripts using `surf onchain-sql` or `POST /onchain/legacy-query` can migrate to this workflow. The jobs endpoint takes the same `sql` field and needs no `Prefer` header.
+The retired `POST /onchain/sql` and `POST /onchain/legacy-query` return HTTP 410. Migrate scripts that use either route or the old `surf onchain-sql` command to this workflow. The jobs endpoint takes the same `sql` field and needs no `Prefer` header.
 
 #### Robinhood Chain
 
@@ -408,7 +406,6 @@ Auth:      Authorization: Bearer $SURF_API_KEY
 
 ```
 market-price              →  GET /market/price
-dex-token-price           →  GET /dex/token/price
 exchange-funding-history  →  GET /exchange/funding-history
 onchain-sql-preflight     →  POST /onchain/sql/preflight
 onchain-sql-job-create    →  POST /onchain/sql/jobs
@@ -417,7 +414,7 @@ onchain-sql-job-results   →  GET /onchain/sql/jobs/{job_id}/results
 onchain-sql-job-cancel    →  DELETE /onchain/sql/jobs/{job_id}
 ```
 
-Known domain prefixes: `market`, `wallet`, `token`, `dex`, `project`, `fund`, `onchain`, `news`, `exchange`, `search`, `web`, `kalshi`, `polymarket`, `prediction-market`.
+Known domain prefixes: `market`, `wallet`, `token`, `project`, `fund`, `onchain`, `news`, `exchange`, `search`, `web`, `kalshi`, `polymarket`, `prediction-market`.
 
 ### Response Envelope
 
