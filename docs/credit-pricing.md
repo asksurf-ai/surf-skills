@@ -10,8 +10,8 @@ Each Surf API call costs credits. The cost depends on the endpoint's data source
 |------|---------|-----------|
 | **Light** | 1 cr | news, web, fund, exchange, project (search/events/detail), search-airdrop |
 | **Standard** | 2 cr | market (price/futures/options/etf/indicators/liquidation/top), token (holders/transfers), wallet (detail/transfers/history/protocols/net-worth/chains), project (metrics/top), onchain (tx) |
-| **Heavy** | 4 cr | wallet (search/label-batch/approvals), token (dex-trades), onchain (bridge-ranking/yield-ranking/query/sql/schema), polymarket, prediction-market, kalshi, matching-market, PM intelligence |
-| **Free** | 0 cr | database operations (billed separately by compute time) |
+| **Heavy** | 4 cr | wallet (search/label-batch/approvals), token (dex-trades), onchain (bridge-ranking/yield-ranking/query/sql-preflight/sql-job-create/schema), polymarket, prediction-market, kalshi, matching-market, PM intelligence |
+| **Free** | 0 cr | SQL job status, results and cancellation; database operations (billed separately by compute time) |
 
 **Special cases** (1 cr instead of their tier default):
 - `market-fear-greed` — 1 cr (not 2)
@@ -47,7 +47,7 @@ Each Surf API call costs credits. The cost depends on the endpoint's data source
 |--------|-----------|
 | Wallet | search, label-batch, approvals |
 | Token | dex-trades |
-| Onchain | bridge-ranking, yield-ranking, query, sql, schema |
+| Onchain | bridge-ranking, yield-ranking, query, sql-preflight, sql-job-create, schema |
 | Polymarket | markets, events, trades, positions, prices, volumes, open-interest, ranking, search, detail, activity, smart-money, whale-trades, leaderboard |
 | Prediction Market | category-metrics, detail, markets, ranking, trades, price-history, open-interest, search, discover, dashboard, momentum, correlations, spreads |
 | Kalshi | markets, events, search, trades, prices, volumes, open-interest, ranking, detail |
@@ -58,6 +58,7 @@ Each Surf API call costs credits. The cost depends on the endpoint's data source
 
 | Domain | Endpoints |
 |--------|-----------|
+| Onchain | sql-job-get, sql-job-results, sql-job-cancel |
 | Database | provision, query, tables, table-schema, status, reset-dev, sync-schema, schema-diff |
 
 > Database operations are free per-request but billed by compute time (CU-hour).
