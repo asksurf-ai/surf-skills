@@ -254,10 +254,14 @@ Use a Surf API key or first-party user login for the full job lifecycle. A third
 
 ```bash
 request_key=$(uuidgen)
-job_id=$(echo '{"sql":"SELECT 42 AS answer","max_rows":1}' |
-  surf onchain-sql-job-create --idempotency-key "$request_key" --json |
-  jq -er '.data.job_id')
-surf onchain-sql-job-get "$job_id" --json
+job_id=$(
+  submission=$(surf onchain-sql-job-create --idempotency-key "$request_key" --json <<< '{"sql":"SELECT 42 AS answer","max_rows":1}') || {
+    submit_status=$?
+    printf '%s\n' "$submission" >&2
+    exit "$submit_status"
+  }
+  jq -er '.data.job_id | strings | select(length > 0)' <<< "$submission"
+) && surf onchain-sql-job-get "$job_id" --json
 ```
 
 HTTP 202 confirms acceptance. Keep the job ID and repeat the status command while `data.status` is `queued` or `running`. On `failed` or `canceled`, stop and report the state and any `data.error`. On `succeeded`, download the rows:
@@ -312,7 +316,7 @@ ORDER BY dataset
 
 ### Troubleshooting
 
-- **Job admission errors.** If submission returns 429 without a job ID, follow the response’s `recommended_action` and retry delay. Once you have a job ID, poll it. For legacy sync callers, follow `recommended_action` before resubmitting a timed-out query.
+- **Job admission errors.** If submission returns 429 without a job ID, follow the response’s `recommended_action` and retry delay. For a queue-full response, reuse the same idempotency key and body after the delay. Once you have a job ID, poll it.
 - **Unknown command / unknown flag / enum validation error** — all three mean you're guessing from a mental model that doesn't match the actual surface. Don't retry with another guess; go look. Run `surf list-operations` to find the right command, then `surf <command> --help` for the exact flag names, types, casing, and allowed enum values. Copy from `--help` verbatim — flag shapes vary per endpoint, so never reuse a name from another command.
 - **Empty results**: Check `--help` for required params and valid enum values.
 - **Exit code 4**: API or transport error. The JSON error envelope is always on stdout (regardless of output format), with `error.code` and `error.message`. Check `error.code` — see Authentication section below.
@@ -331,11 +335,13 @@ Examples:
 
 ### Principle: try first, guide if needed
 
-NEVER ask about API keys or auth status before executing. Always attempt the user's request first.
+For SQL jobs, use a configured Surf API key or first-party user login for submission, polling, results, and cancellation. If you cannot confirm either credential is configured, ask the user to configure one locally before submitting a billable job.
+
+For endpoints that allow anonymous access, try the request first.
 
 ### On every request
 
-1. Execute the `surf` command directly.
+1. For SQL jobs, apply the credential rule above before invoking the CLI. For other endpoints, execute the `surf` command directly.
 
 2. On success (exit code 0): return data to user. Do NOT show remaining credits on every call.
 
@@ -343,7 +349,7 @@ NEVER ask about API keys or auth status before executing. Always attempt the use
 
    | `error.code` | `error.message` contains | Scenario | Action |
    |---|---|---|---|
-   | `UNAUTHORIZED` | `invalid API key` | Bad or missing key | Show no-key message (below) |
+   | `UNAUTHORIZED` | `invalid API key` | Bad or missing key | For SQL jobs, stop and request a supported credential. For endpoints that allow anonymous access, use the no-key guidance below. |
    | `FREE_QUOTA_EXHAUSTED` | — | No API key, 30/day anonymous quota used up | Show free-quota-exhausted message (below) |
    | `PAID_BALANCE_ZERO` | — | API key is valid but account balance is 0 | Show top-up message (below) |
    | `RATE_LIMITED` | — | RPM exceeded | Briefly inform the user you're retrying, wait a few seconds, then retry once |
@@ -358,7 +364,7 @@ NEVER ask about API keys or auth status before executing. Always attempt the use
 >
 > In the meantime, you can try a few queries on us (30 free credits/day).
 
-Then execute the command without `SURF_API_KEY` and return data. Only show this message once per session — do not repeat on subsequent calls.
+Only retry without `SURF_API_KEY` on endpoints that allow anonymous access. Only show this message once per session — do not repeat on subsequent calls.
 
 **Free daily credits exhausted (`FREE_QUOTA_EXHAUSTED`):**
 

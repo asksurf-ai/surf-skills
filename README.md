@@ -69,10 +69,14 @@ surf project-detail --q uniswap -o json -f body.data
 
 # On-chain SQL with a Surf API key or first-party user login (jq required)
 request_key=$(uuidgen)
-job_id=$(echo '{"sql":"SELECT project, sum(amount_usd) FROM agent.ethereum_dex_trades WHERE block_date = today() - 1 GROUP BY project ORDER BY 2 DESC LIMIT 10"}' |
-  surf onchain-sql-job-create --idempotency-key "$request_key" --json |
-  jq -er '.data.job_id')
-surf onchain-sql-job-get "$job_id" --json
+job_id=$(
+  submission=$(surf onchain-sql-job-create --idempotency-key "$request_key" --json <<< '{"sql":"SELECT project, sum(amount_usd) FROM agent.ethereum_dex_trades WHERE block_date = today() - 1 GROUP BY project ORDER BY 2 DESC LIMIT 10"}') || {
+    submit_status=$?
+    printf '%s\n' "$submission" >&2
+    exit "$submit_status"
+  }
+  jq -er '.data.job_id | strings | select(length > 0)' <<< "$submission"
+) && surf onchain-sql-job-get "$job_id" --json
 ```
 
 Repeat the status command while the job is queued or running. On failure or cancellation, stop. Once `data.status` is `succeeded`, download the rows:
