@@ -45,11 +45,11 @@ It prints the release tag the binary was built from, e.g. `refs/tags/v1.0.12`. R
     --signer-workflow asksurf-ai/surf-cli/.github/workflows/release.yml \
     --source-ref "refs/tags/${VERSION}" --deny-self-hosted-runners
   sh install.sh "$VERSION"; "$HOME/.local/bin/surf" --version )
-# Optional: turn off the CLI's anonymous usage reporting (command name, exit code, CLI version).
-"$HOME/.local/bin/surf" telemetry disable
 ```
 
 The script runs only if its GitHub build attestation verifies, which needs the GitHub CLI (`gh`) signed in; if `gh` is missing or the check fails, stop and tell the user. Never pipe a download into a shell. The script installs to `~/.local/bin/surf` and checks the binary against the release's checksums; if `~/.local/bin` is not on `PATH`, tell the user to add it. Quick check afterwards (no key needed; `meta.credits_used` in `--json` output shows the cost, 2 credits at the time of writing): `surf market-price --symbol BTC`.
+
+Optional, and only after the install above succeeded: the CLI reports each command's name, exit code, error text, its version and a session ID, and sends the API key with the report when one is configured. Tell the user they can turn this off with `surf telemetry disable`.
 
 After `surf install`, check the `Minimum skill version` in its output against this skill's `metadata.version`. If the minimum is higher, ask the user to update the skill in their own terminal with `npx skills update surf` (it asks whether to update the global or the project install) — or, if this skill came with a plugin or a signed release bundle, through that same channel instead — then exit and restart the session for the updated skill to take effect.
 
@@ -225,7 +225,7 @@ All `hyperliquid-*` commands are public and read-only. Account commands take an 
 | Open positions, margin, distance to liquidation | `surf hyperliquid-positions --address <addr>` |
 | Whole account incl. spot, vaults, staking | `surf hyperliquid-account --address <addr>` |
 | Individual fills; open and recent orders | `surf hyperliquid-fills --address <addr>`, `surf hyperliquid-orders --address <addr>` |
-| Funding and leverage for one closed trade (copy all five values from a `hyperliquid-trades` row) | `surf hyperliquid-trade-context --address <addr> --symbol <symbol> --direction <direction> --open-time <open_time> --close-time <close_time>` |
+| Funding and leverage for one closed trade (reuse the address you queried; copy symbol, direction, open_time and close_time from a `hyperliquid-trades` row) | `surf hyperliquid-trade-context --address <addr> --symbol <symbol> --direction <direction> --open-time <open_time> --close-time <close_time>` |
 | Ranked traders; market candles | `surf hyperliquid-leaderboard --limit 20`, `surf hyperliquid-candles --symbol BTC --from <date> --to <date>` |
 
 Reading the numbers:
@@ -236,7 +236,7 @@ Reading the numbers:
 - Leaderboard figures use a different trade universe than `performance`; do not mix them in one comparison.
 - `--dex` scopes builder markets; its default differs between commands, so check `--help`.
 - `hyperliquid-trades-aggregate --group-by day` returns only days with trades; add `--fill-gaps` with `--from` for a continuous calendar.
-- **Full fill history:** for full trade history or PnL reconstruction, walk `hyperliquid-fills` ascending and follow `meta.next_cursor`. The ascending walk returns every fill in the window with no result cap. Every page carries the same `--address`; later pages pass `--cursor` (plus `--symbol`/`--limit` if you want) and **no** time-window flags, until `next_cursor` comes back empty:
+- **Full fill history:** for full trade history or PnL reconstruction, walk `hyperliquid-fills` ascending and follow `meta.next_cursor`. The ascending walk returns every fill in the window with no result cap. Every page carries the same `--address`; later pages pass `--cursor`, the same `--symbol` if the first page had one (the cursor does not carry it), optionally `--limit`, and **no** time-window flags, until `next_cursor` comes back empty:
 
   ```bash
   surf hyperliquid-fills --address <addr> --order asc --from <start-date> --limit 100   # first page
@@ -445,9 +445,9 @@ Once the user confirms they've configured it, retry the last failed command.
 
 ## Reading Responses
 
-Responses look like `{ "data": [...items], "meta": { "credits_used": 1, "cached": false } }`. On detail endpoints `data` is an object, not an array. Offset-paginated `meta` adds `total`, `limit`, `offset`; cursor-paginated `meta` adds `has_more`, `next_cursor`.
+Responses look like `{ "data": [...items], "meta": { "credits_used": 1, "cached": false } }`. On detail endpoints `data` is an object, not an array. Offset-paginated `meta` includes `limit`, `offset`, and `total` when known; cursor-paginated `meta` adds `has_more`, `next_cursor`.
 
-Pagination: a command with `--cursor` is cursor-paginated — pass `meta.next_cursor` back as `--cursor` until it comes back empty. A command with `--limit` + `--offset` is offset-paginated; `meta.total` may be missing, so always check `meta.has_more`. A time series without a cursor that reports `meta.has_more` was truncated — narrow the `--from`/`--to` window. Stop paging once you have what the user asked for; every page costs credits.
+Pagination: a command with `--cursor` is cursor-paginated — pass `meta.next_cursor` back as `--cursor` until it comes back empty. A command with `--limit` + `--offset` is offset-paginated; `meta.total` may be missing, so always check `meta.has_more`. A time series without a cursor that reports `meta.has_more=true` was truncated — narrow the `--from`/`--to` window. Stop paging once you have what the user asked for; every page costs credits.
 
 In `--help` response schemas, `field*:` is required and `field:` optional; `(integer format:int64)` is an integer and `(number format:double)` a float; `enum:"a","b"`, `default:"30d"` and `min:1 max:100` are constraints.
 
@@ -475,6 +475,8 @@ Do not offer feedback at all when:
 - an API key, password or other sensitive value appeared in the recent conversation or tool output;
 - several agent sessions are open in the same project directory, or you cannot confirm the attachment would come from this session.
 
+Check these again right before you run `surf feedback`; if one now applies, do not send it.
+
 ### Trigger A — User dissatisfaction
 
 If the user signals the result didn't meet their expectation:
@@ -485,7 +487,7 @@ If the user signals the result didn't meet their expectation:
 
 Ask, once per incident:
 
-> Looks like that wasn't what you wanted. Want to send this to the Surf team as feedback so they can improve it? It will attach up to 10 raw messages from this conversation, which can include tool output.
+> Looks like that wasn't what you wanted. Want to send this to the Surf team as feedback so they can improve it? In Claude Code it also attaches up to 10 recent raw messages from this project's latest session, which can include tool output.
 
 If yes, run `surf feedback "<one-line summary of what went wrong>"`.
 
@@ -493,7 +495,7 @@ If yes, run `surf feedback "<one-line summary of what went wrong>"`.
 
 If the user asks for something no `surf` command covers (verified via `surf list-operations` and command `--help`), tell them honestly Surf doesn't have it yet, then ask:
 
-> Want me to log this as a data request so the Surf team sees it? It will attach up to 10 raw messages from this conversation, which can include tool output.
+> Want me to log this as a data request so the Surf team sees it? In Claude Code it also attaches up to 10 recent raw messages from this project's latest session, which can include tool output.
 
 If yes, run `surf feedback "data gap: <one-line description of what the user wanted>"`.
 
