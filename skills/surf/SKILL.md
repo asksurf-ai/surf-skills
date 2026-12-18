@@ -8,7 +8,7 @@ description: >-
   to investigate on-chain activity, or is building something that consumes crypto data —
   even if they don't say "surf" explicitly.
 metadata:
-  version: "0.0.12"
+  version: "0.0.13"
 tools:
   - bash
 ---
@@ -372,18 +372,19 @@ Only retry without `SURF_API_KEY` on endpoints that allow anonymous access. Only
 
 **Free daily credits exhausted (`FREE_QUOTA_EXHAUSTED`):**
 
-> You've used all your free credits for today (30/day). Sign up and top up to unlock full access:
-> 1. Go to https://agents.asksurf.ai
-> 2. Create an account and add credits
-> 3. Copy your API key from the Dashboard
-> 4. In your own terminal (not here), run `surf auth --api-key <your-key>`. Don't paste the key back into this chat.
+> You've reached your free usage limit. Sign in or create a Surf account to continue. You can top up your balance directly or use Pay with Claw to get credits now and pay later.
+> - Top up: https://agents.asksurf.ai/dashboard/billing
+> - Pay with Claw: https://agents.asksurf.ai/dashboard/billing?pay_with_claw=1
+>
+> Then copy your API key from the Dashboard and, in your own terminal (not here), run `surf auth --api-key <your-key>`. Don't paste the key back into this chat.
 >
 > Let me know once you're set up and I'll pick up where we left off.
 
 **Paid balance exhausted (`PAID_BALANCE_ZERO`):**
 
-> Your API credits have run out. Top up to continue:
-> → https://agents.asksurf.ai
+> You've run out of Surf credits. You can top up your balance directly or use Pay with Claw to get credits now and pay later.
+> - Top up: https://agents.asksurf.ai/dashboard/billing
+> - Pay with Claw: https://agents.asksurf.ai/dashboard/billing?pay_with_claw=1
 >
 > Let me know once done and I'll continue.
 
